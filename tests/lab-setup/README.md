@@ -37,7 +37,7 @@ The setup script is **idempotent** (safe to re-run) and performs:
 3. **Docker** — Via official get.docker.com script
 4. **uv** — Python package manager for running ha-mcp
 5. **ha-mcp repo** — Clones to `~/ha-mcp`, pulls an existing checkout, or safely replaces an incomplete checkout left by an interrupted deployment
-6. **Systemd service** — Removes legacy user/root cron deployments, then creates `hamcp-demo.service` (starts on boot, exits+restarts if HA container dies) and two timers: `hamcp-demo-reset.timer` (daily at 19:00 UTC: fresh HA restart, 2h before nightly CI check) and `hamcp-demo-update.timer` (daily at 03:00 UTC: git pull, docker image prune, service restart)
+6. **Systemd service** — Removes legacy user/root cron deployments, then creates `hamcp-demo.service` (starts on boot, exits+restarts if HA container dies) and two timers: `hamcp-demo-reset.timer` (daily at 19:00 UTC: fresh HA restart, 2h before nightly CI check) and `hamcp-demo-update.timer` (daily at 03:00 UTC: select the latest published stable release and restart)
 7. **Caddy** — Reverse proxy with automatic Let's Encrypt TLS for your domain
 8. **Unattended upgrades** — Auto-updates OS packages, reboots at 4am if needed
 9. **Container cleanup** — Removes stale HA containers and any leaked processes
@@ -112,3 +112,34 @@ docker ps -aq --filter "ancestor=testcontainers/ryuk" | xargs -r docker rm -f 2>
 rm -rf ~/ha-mcp
 sudo ./setup-ha-mcp.sh your-domain.example.com
 ```
+
+## Embedded public demo and release deployment
+
+`setup-ha-mcp.sh` installs Caddy and the systemd units on the demo VM.
+Each start recreates a demo Home Assistant container from the selected
+release's test configuration, adds the integration shipped with that
+release, and seeds its embedded server. The public MCP connection is
+`https://ha-mcp-demo-server.qc-h.net/api/webhook/mcp_public_demo`.
+The container enforces `READ_ONLY_MODE=true` and publishes Home Assistant
+only on the host loopback, behind Caddy.
+
+`deploy-demo-release.sh` selects the latest published stable release and
+atomically updates the `~/ha-mcp-demo/current` symlink. Preview tags are
+outside this automatic path. To roll back, point `current` at the previous
+release on disk and restart `hamcp-demo`. The fallback update timer can
+reselect the latest stable release, so pause it while investigating.
+
+## GitHub deployment access
+
+On the demo host, run `sudo bash setup-demo-deploy-ssh.sh PUBLIC_KEY_FILE`
+with a dedicated Ed25519 public key. The listener on TCP 2222 accepts only
+the deployment account. Its forced command can only start the release
+update unit. Keep regular administrative SSH access separate.
+
+Allow TCP 2222 to the demo VM through its cloud firewall. Record the host
+key printed by the setup script in the repository variable
+`DEMO_SSH_KNOWN_HOSTS`. Store the corresponding private key as
+`DEMO_SSH_KEY` in the GitHub Actions `demo-production` environment and
+restrict deployments to the `master` branch. The workflow attempts the
+deployment after the stable release workflow succeeds. It connects with
+strict host key checking and verifies the MCP handshake from outside.
